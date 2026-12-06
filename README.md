@@ -1,4 +1,4 @@
-# Gemini 壁纸伴侣 (`Gemini_plug`)
+# Gemini 壁纸伴侣 (`Gemini_wallpaper`)
 
 专为 **Google 官方 Gemini Windows 桌面端 (`Gemini.exe`)** 打造的轻量级静态壁纸伴侣工具，**零修改官方安装文件、不破坏签名、不受客户端自动更新影响**。
 
