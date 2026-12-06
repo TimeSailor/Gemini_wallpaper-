@@ -1,0 +1,12 @@
+# Local user config and shortcut backups
+config.json
+backup/
+HANDOFF.md
+
+# Build & test artifacts
+*.log
+*.tmp.*
+*.zip
+.vs/
+bin/
+obj/
