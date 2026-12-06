@@ -477,8 +477,8 @@ namespace GeminiWallpaperCompanion
             _renderModeSegment.Size = new Size(ScalePx(660, sc), ScalePx(36, sc));
             _renderModeSegment.Options = new string[]
             {
-                "光影护字模式（零闪烁 · 144Hz 丝滑）",
-                "传统全窗微透明（兼容浅色主题）"
+                "光影护字模式",
+                "传统全窗微透明"
             };
             _renderModeSegment.SelectedIndexChanged += OnRenderModeChanged;
             controlCard.Controls.Add(_renderModeSegment);
