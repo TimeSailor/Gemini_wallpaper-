@@ -30,14 +30,20 @@
 
 ### 模式 A：光影护字模式（`SmartKey`，默认推荐）
 - **原理**：保持 `Gemini.exe` **100% 原生不透明**（不添加 `WS_EX_LAYERED`），在其正上方（`GW_HWNDPREV`）叠加一层全鼠标穿透（`WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT`）的图层 [SmartOverlayForm.cs](src/SmartOverlayForm.cs)。
-- **DWM 硬件加法混合（`Alpha = 0, RGB > 0`）**：
-  - 通过 `UpdateLayeredWindow(..., ULW_ALPHA)` 上传 **`Alpha = 0`** 的预乘位图，由 Windows DWM 在 GPU 合成层直接计算 `clamp(WallpaperRGB + GeminiRGB, 0, 255)`。
-  - **彻底避免 `PrintWindow` 与 Chromium GPU 抢帧导致的滚动黑闪**，并实现 144Hz 零延迟滚动保护；通过 `ContrastGuardPercent`（默认 `22%`）柔和压低壁纸高光峰值，保证白色文字高对比度。
-- **侧边栏 & 输入栏独立透明度**：
-  - 通过 `250ms` 轻量无侵入前台桌面 `BitBlt`（仅在 `GetForegroundWindow() == targetHwnd` 且非拖拽时执行，减去已知叠加层 `RGB` 后识别）自动检测：
-    - 左侧边栏边界 `sidebarX`（`#1F1F1F`）
-    - 圆角输入栏区域 `inputRect`（`#1E1F21`，支持 5 点纵向 + 5 行横向扫描、`48px` 按钮间隙跨越、工作区中心对称补全与防收缩滞后，避免打字/桌宠/输入法遮挡导致右侧截断）
+- **DWM 规范预乘 Alpha 合成（`A = max(R, G, B)`）**：
+  - 通过 `UpdateLayeredWindow(..., ULW_ALPHA)` 上传符合规范的预乘位图（`0 <= R, G, B <= A <= 255`，`100%` 实色遮罩区为 `0,0,0,0`），消除 Windows 11 动态 DirectComposition/MPO 与静态 sRGB 合成路径切换导致的整窗亮度跳变。
+  - 通过 `ComputeToneMapParams` 与 `ToneMapChannel` 对壁纸高光峰值进行柔和滚降（`maxChannel = max(105, 215 - ContrastGuardPercent * 2)`、`knee = min(maxChannel, 96)`、`baseScale` 随护字强度平滑下压），保证下方白色文字与图标拥有高不透明度与锐利对比度，同时保持 144Hz 零延迟滚动保护。
+- **侧边栏 & 输入栏独立透明度与弹出层过滤**：
+  - `GeminiTracker.IsEligibleWindow` 过滤拥有 `GW_OWNER` 的附属弹窗、`WS_EX_TOOLWINDOW` 工具窗及无标准应用边框的浮窗，杜绝多层叠加。
+  - 通过 `250ms` 轻量无侵入前台桌面 `BitBlt`（仅在 `GetForegroundWindow() == targetHwnd` 且非拖拽时执行，按标准 `SrcOver` 逆运算 `RecoverGeminiPixel` 反推 Gemini 原像素）自动检测：
+    - 左侧边栏边界 `sidebarX`（`#1F1F1F`，24 点纵向采样 + `16px` 悬停断层容错 + 连续帧去抖）
+    - 圆角输入栏区域 `inputRect`（`#1E1F21`，9 探针纵向法定人数 + 7 行中位横向扫描 + 遮挡感知对称补全/防收缩滞后 + 连续帧去抖）
   - 按 `SidebarOpacityPercent` 与 `InputBoxOpacityPercent`（`0..100%`，`100%` 为纯实色）分别缩放对应区域的叠加亮度。
+
+### 内存与缓存优化
+- **流式 WIC 直接下采样解码**：`ImageProcessor.LoadStaticImage(path, maxDimension)` 使用 `FileStream`（`FileShare.ReadWrite | FileShare.Delete`）+ `TransformedBitmap` 直接写入 `BitmapData.Scan0`，消除 LOH 整文件/整像素数组峰值。
+- **叠加层 3 字节缓存与空闲释放**：`SmartOverlayForm` 使用 3 字节/像素 `_wallpaperBgr`（节省 25% 壁纸缓存）；Gemini 非前台/隐藏时释放 `_probeDib`；无活跃窗口或暂停时释放 `_sourceBitmap`，隐藏设置窗时释放预览图，并调用 `NativeMethods.TrimProcessMemory()` 压缩 LOH 与裁剪工作集。
+- **文件时间戳缓存失效**：`GeminiTracker`、`SettingsForm` 与 `RecentThumbStrip` 均校验 `File.GetLastWriteTimeUtc`，覆盖更新 `wallpapers\test01.png` 等文件后自动重载刷新。
 
 ### 模式 B：传统全窗微透明模式（`Translucent`）
 - 在 `Gemini.exe` 正下方（`GW_HWNDNEXT`）挂载托底壁纸窗 [BackingWallpaperForm.cs](src/BackingWallpaperForm.cs)，并对 `Gemini.exe` 设置 `WS_EX_LAYERED` + `SetLayeredWindowAttributes`（默认 `88%`），适合浅色主题或极低占用场景。
@@ -63,7 +69,10 @@ d:\gemini_plug\Gemini_plug
 ├── README.md                      # 用户使用说明
 ├── HANDOFF.md                     # 本交接文档
 ├── backup\StartMenu_Gemini.lnk    # 原始开始菜单 Gemini 快捷方式备份
-├── wallpapers\default-aurora.png  # 首次运行自动生成的默认 1920x1080 极光壁纸
+├── wallpapers\                    # 内置壁纸（初次启动自动写入 default-aurora.png / test01.png / test02.png）
+│   ├── default-aurora.png         # 首次运行自动生成的默认 1920x1080 极光壁纸
+│   ├── test01.png                 # 内置壁纸 1（当前 config.json 默认指向此新版图片）
+│   └── test02.png                 # 内置壁纸 2
 ├── dist\GeminiWallpaper.exe       # 编译产物
 └── src\
     ├── Program.cs                 # 入口、单实例互斥、--silent / --launch-gemini / --exit / --self-test
@@ -97,7 +106,7 @@ d:\gemini_plug\Gemini_plug
 # 2. 编译
 powershell -ExecutionPolicy Bypass -File "d:\gemini_plug\Gemini_plug\build.ps1"
 
-# 3. 运行全套 20 项自动化自检（退出码 0 且全部 [PASS]）
+# 3. 运行全套 25 项自动化自检（退出码 0 且全部 [PASS]）
 $p = Start-Process -FilePath "d:\gemini_plug\Gemini_plug\dist\GeminiWallpaper.exe" -ArgumentList "--self-test", "--self-test-log", "d:\gemini_plug\Gemini_plug\dist\selftest.log" -Wait -PassThru
 Get-Content "d:\gemini_plug\Gemini_plug\dist\selftest.log"
 Remove-Item "d:\gemini_plug\Gemini_plug\dist\selftest.log" -ErrorAction SilentlyContinue
